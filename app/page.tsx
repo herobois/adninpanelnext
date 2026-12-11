@@ -12,15 +12,14 @@ import { downloadVideo } from "@/lib/api";
 export type Job = {
   id: string;
   url: string;
-  status: "pending" | "downloading" | "downloaded" | "uploading" | "uploaded" | "failed";
+  status: "pending" | "processing" | "completed" | "failed";
   progress: number;
   error?: string;
-  videoPath?: string;
+  logs?: string[];
   author?: string;
   caption?: string;
   timestamp: number;
-  size?: number;
-  duration?: number;
+  urlType?: "video" | "profile";
 };
 
 function DashboardContent() {
@@ -30,9 +29,9 @@ function DashboardContent() {
   const { logout } = useAuth();
 
   const stats = {
-    totalDownloaded: jobs.filter((j) => j.status === "downloaded" || j.status === "uploaded").length,
-    totalUploaded: jobs.filter((j) => j.status === "uploaded").length,
-    inProgress: jobs.filter((j) => j.status === "downloading" || j.status === "uploading").length,
+    totalDownloaded: jobs.filter((j) => j.status === "completed").length,
+    totalUploaded: jobs.filter((j) => j.status === "completed").length,
+    inProgress: jobs.filter((j) => j.status === "processing").length,
     failed: jobs.filter((j) => j.status === "failed").length,
   };
 
@@ -46,6 +45,7 @@ function DashboardContent() {
       status: "pending",
       progress: 0,
       timestamp: Date.now(),
+      logs: [],
     };
 
     setJobs((prev) => [newJob, ...prev]);
@@ -53,48 +53,151 @@ function DashboardContent() {
     setLoading(true);
 
     setJobs((prev) =>
-      prev.map((j) => (j.id === jobId ? { ...j, status: "downloading" as const } : j))
+      prev.map((j) => (j.id === jobId ? { ...j, status: "processing" as const } : j))
     );
 
     try {
-      const data = await downloadVideo(url.trim());
+      // Call the new /process endpoint for automatic workflow
+      const API_KEY = process.env.NEXT_PUBLIC_API_KEY || '';
+      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://autotik-2.onrender.com';
+      
+      const response = await fetch(`${API_URL}/process`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-API-Key': API_KEY,
+        },
+        body: JSON.stringify({ url: url.trim(), batch_size: 50 }),
+      });
 
-      if (data.success) {
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      const data = await response.json();
+      const serverJobId = data.job_id;
+
+      setJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? {
+                ...j,
+                urlType: data.url_type,
+                logs: [`🎬 ${data.message}`],
+              }
+            : j
+        )
+      );
+
+      // Stream real-time progress using SSE
+      const eventSource = new EventSource(
+        `${API_URL}/jobs/${serverJobId}/stream?${new URLSearchParams({ 'X-API-Key': API_KEY })}`
+      );
+
+      eventSource.onmessage = (event) => {
+        const message = event.data;
+        
+        // Update logs
         setJobs((prev) =>
           prev.map((j) =>
             j.id === jobId
               ? {
                   ...j,
-                  status: "downloaded",
-                  progress: 100,
-                  videoPath: data.r2_key,
-                  author: data.author,
-                  caption: data.caption,
+                  logs: [...(j.logs || []), message].slice(-20), // Keep last 20 logs
                 }
               : j
           )
         );
-      } else {
-        setJobs((prev) =>
-          prev.map((j) =>
-            j.id === jobId ? { ...j, status: "failed", error: "Download failed" } : j
-          )
-        );
-      }
+
+        // Check for completion
+        if (message.includes('completed') || message.includes('🎉')) {
+          setJobs((prev) =>
+            prev.map((j) =>
+              j.id === jobId
+                ? {
+                    ...j,
+                    status: "completed",
+                    progress: 100,
+                  }
+                : j
+            )
+          );
+          eventSource.close();
+          setLoading(false);
+        }
+
+        // Check for failure
+        if (message.includes('❌') || message.includes('Error')) {
+          setJobs((prev) =>
+            prev.map((j) =>
+              j.id === jobId
+                ? {
+                    ...j,
+                    status: "failed",
+                    error: message,
+                  }
+                : j
+            )
+          );
+          eventSource.close();
+          setLoading(false);
+        }
+      };
+
+      eventSource.onerror = (error) => {
+        console.error('SSE Error:', error);
+        eventSource.close();
+        
+        // Fallback: poll job status
+        pollJobStatus(API_URL, API_KEY, serverJobId, jobId);
+      };
+
     } catch (error: any) {
       setJobs((prev) =>
         prev.map((j) =>
           j.id === jobId ? { ...j, status: "failed", error: error.message || String(error) } : j
         )
       );
-    } finally {
       setLoading(false);
     }
   };
 
-  const handleUpload = async (jobId: string) => {
-    // Upload functionality here
-    console.log("Upload", jobId);
+  // Fallback polling if SSE fails
+  const pollJobStatus = async (apiUrl: string, apiKey: string, serverJobId: string, localJobId: string) => {
+    const pollInterval = setInterval(async () => {
+      try {
+        const response = await fetch(`${apiUrl}/jobs/${serverJobId}`, {
+          headers: { 'X-API-Key': apiKey },
+        });
+        
+        if (response.ok) {
+          const data = await response.json();
+          
+          setJobs((prev) =>
+            prev.map((j) =>
+              j.id === localJobId
+                ? {
+                    ...j,
+                    status: data.status === 'completed' ? 'completed' : data.status === 'failed' ? 'failed' : 'processing',
+                    progress: data.progress?.current || 0,
+                    logs: [...(j.logs || []), data.message],
+                  }
+                : j
+            )
+          );
+
+          if (data.status === 'completed' || data.status === 'failed') {
+            clearInterval(pollInterval);
+            setLoading(false);
+          }
+        }
+      } catch (error) {
+        console.error('Polling error:', error);
+      }
+    }, 2000);
+
+    // Stop polling after 10 minutes
+    setTimeout(() => clearInterval(pollInterval), 600000);
   };
 
   const handleDelete = (jobId: string) => {
@@ -182,7 +285,7 @@ function DashboardContent() {
             </div>
 
             {/* Video Queue */}
-            <VideoQueue jobs={jobs} onUpload={handleUpload} onDelete={handleDelete} />
+            <VideoQueue jobs={jobs} onDelete={handleDelete} />
 
             {/* Recent Activity */}
             <RecentActivity jobs={jobs.slice(0, 10)} />

@@ -2,23 +2,18 @@ import { Job } from "../page";
 
 type Props = {
   jobs: Job[];
-  onUpload: (jobId: string) => void;
   onDelete: (jobId: string) => void;
 };
 
-export default function VideoQueue({ jobs, onUpload, onDelete }: Props) {
+export default function VideoQueue({ jobs, onDelete }: Props) {
   const getStatusConfig = (status: Job["status"]) => {
     switch (status) {
       case "pending":
         return { label: "Pending", color: "text-[var(--text-tertiary)] bg-[var(--bg-hover)]" };
-      case "downloading":
-        return { label: "Downloading", color: "text-[var(--accent-primary)] bg-[var(--accent-light)]" };
-      case "downloaded":
-        return { label: "Downloaded", color: "text-[var(--success)] bg-[var(--success-light)]" };
-      case "uploading":
-        return { label: "Uploading", color: "text-[var(--accent-primary)] bg-[var(--accent-light)]" };
-      case "uploaded":
-        return { label: "Uploaded", color: "text-[var(--success)] bg-[var(--success-light)]" };
+      case "processing":
+        return { label: "Processing", color: "text-[var(--accent-primary)] bg-[var(--accent-light)]" };
+      case "completed":
+        return { label: "Completed", color: "text-[var(--success)] bg-[var(--success-light)]" };
       case "failed":
         return { label: "Failed", color: "text-[var(--error)] bg-[var(--error-light)]" };
     }
@@ -94,13 +89,24 @@ export default function VideoQueue({ jobs, onUpload, onDelete }: Props) {
                     <p className="text-sm text-[var(--error)] mt-1">{job.error}</p>
                   )}
 
+                  {/* Real-time Logs */}
+                  {job.logs && job.logs.length > 0 && (
+                    <div className="mt-2 bg-[var(--bg-hover)] rounded p-2 max-h-32 overflow-y-auto">
+                      {job.logs.slice(-5).map((log, idx) => (
+                        <div key={idx} className="text-xs text-[var(--text-secondary)] font-mono mb-0.5">
+                          {log}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
                   {/* Progress Bar */}
-                  {(job.status === "downloading" || job.status === "uploading") && (
+                  {job.status === "processing" && (
                     <div className="mt-2">
                       <div className="relative h-1 bg-[var(--bg-hover)] rounded-full overflow-hidden">
                         <div
-                          className="absolute inset-y-0 left-0 bg-[var(--accent-primary)] rounded-full transition-all duration-300"
-                          style={{ width: `${job.progress}%` }}
+                          className="absolute inset-y-0 left-0 bg-[var(--accent-primary)] rounded-full transition-all duration-300 animate-pulse"
+                          style={{ width: `${job.progress || 50}%` }}
                         ></div>
                       </div>
                     </div>
@@ -109,17 +115,10 @@ export default function VideoQueue({ jobs, onUpload, onDelete }: Props) {
 
                 {/* Actions */}
                 <div className="flex items-center gap-2">
-                  {job.status === "downloaded" && (
-                    <button
-                      onClick={() => onUpload(job.id)}
-                      className="px-3 py-1.5 bg-[var(--accent-primary)] text-white text-sm font-medium rounded-md hover:bg-[var(--accent-hover)] transition-colors"
-                    >
-                      Upload
-                    </button>
-                  )}
                   <button
                     onClick={() => onDelete(job.id)}
                     className="p-1.5 text-[var(--text-tertiary)] hover:text-[var(--error)] hover:bg-[var(--error-light)] rounded-md transition-colors"
+                    title="Delete"
                   >
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
