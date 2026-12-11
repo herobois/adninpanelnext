@@ -5,6 +5,9 @@ import Sidebar from "./components/Sidebar";
 import StatsCards from "./components/StatsCards";
 import VideoQueue from "./components/VideoQueue";
 import RecentActivity from "./components/RecentActivity";
+import ProtectedRoute from "@/components/ProtectedRoute";
+import { useAuth } from "@/lib/auth-context";
+import { downloadVideo } from "@/lib/api";
 
 export type Job = {
   id: string;
@@ -20,10 +23,11 @@ export type Job = {
   duration?: number;
 };
 
-export default function Dashboard() {
+function DashboardContent() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
+  const { logout } = useAuth();
 
   const stats = {
     totalDownloaded: jobs.filter((j) => j.status === "downloaded" || j.status === "uploaded").length,
@@ -53,13 +57,7 @@ export default function Dashboard() {
     );
 
     try {
-      const res = await fetch("/api/download", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: url.trim(), jobId }),
-      });
-
-      const data = await res.json();
+      const data = await downloadVideo(url.trim());
 
       if (data.success) {
         setJobs((prev) =>
@@ -69,11 +67,9 @@ export default function Dashboard() {
                   ...j,
                   status: "downloaded",
                   progress: 100,
-                  videoPath: data.videoPath,
+                  videoPath: data.r2_key,
                   author: data.author,
                   caption: data.caption,
-                  size: data.size || 0,
-                  duration: data.duration || 0,
                 }
               : j
           )
@@ -81,14 +77,14 @@ export default function Dashboard() {
       } else {
         setJobs((prev) =>
           prev.map((j) =>
-            j.id === jobId ? { ...j, status: "failed", error: data.error } : j
+            j.id === jobId ? { ...j, status: "failed", error: "Download failed" } : j
           )
         );
       }
-    } catch (error) {
+    } catch (error: any) {
       setJobs((prev) =>
         prev.map((j) =>
-          j.id === jobId ? { ...j, status: "failed", error: String(error) } : j
+          j.id === jobId ? { ...j, status: "failed", error: error.message || String(error) } : j
         )
       );
     } finally {
@@ -97,40 +93,8 @@ export default function Dashboard() {
   };
 
   const handleUpload = async (jobId: string) => {
-    setJobs((prev) =>
-      prev.map((j) => (j.id === jobId ? { ...j, status: "uploading" as const, progress: 0 } : j))
-    );
-
-    try {
-      const job = jobs.find((j) => j.id === jobId);
-      if (!job?.videoPath) return;
-
-      const res = await fetch("/api/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          jobId,
-          videoPath: job.videoPath,
-          caption: job.caption || "",
-        }),
-      });
-
-      const data = await res.json();
-
-      if (data.success) {
-        setJobs((prev) =>
-          prev.map((j) => (j.id === jobId ? { ...j, status: "uploaded", progress: 100 } : j))
-        );
-      } else {
-        setJobs((prev) =>
-          prev.map((j) => (j.id === jobId ? { ...j, status: "failed", error: data.error } : j))
-        );
-      }
-    } catch (error) {
-      setJobs((prev) =>
-        prev.map((j) => (j.id === jobId ? { ...j, status: "failed", error: String(error) } : j))
-      );
-    }
+    // Upload functionality here
+    console.log("Upload", jobId);
   };
 
   const handleDelete = (jobId: string) => {
@@ -156,6 +120,16 @@ export default function Dashboard() {
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                 </svg>
+              </button>
+              <button
+                onClick={logout}
+                className="px-3 py-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] rounded-md transition-colors flex items-center gap-2"
+                title="Logout"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+                </svg>
+                Logout
               </button>
             </div>
           </div>
@@ -216,5 +190,13 @@ export default function Dashboard() {
         </main>
       </div>
     </div>
+  );
+}
+
+export default function Dashboard() {
+  return (
+    <ProtectedRoute>
+      <DashboardContent />
+    </ProtectedRoute>
   );
 }
