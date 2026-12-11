@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: tiktok-admin-dashboard
+    runtime: node
+    region: oregon
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        value: https://autotik-2.onrender.com
+      - key: NODE_VERSION
+        value: 20.11.0
